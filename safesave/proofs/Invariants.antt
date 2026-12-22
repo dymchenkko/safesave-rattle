@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.safesave.crate.given use copy-given, is_path-given, save-given, save_to-given
 from Rattle.safesave.specs use AreEnds, Saving
-from Rattle.std.specs.Lemmas.Fs use ghost_for
+from Rattle.std.specs.Lemmas.Fs use IsSame, ghost_for
 from RattleLanguage.Options use all
 from native.Bool use ltb
 from std.Bool use true
@@ -15,7 +15,10 @@ is_path = record {
 }
 
 abbrev pub copy {𝓁} : (generics : _) → copy-given {𝓁, _} generics
-copy _ = record { loop-count = λ now. AreEnds now.from.old now.to.old.session }
+copy _ = record {
+  loop-count = λ now.
+      AreEnds now.from.old now.to.old.session × IsSame now.args.to.old.session now.to.old.session;
+}
 
 abbrev pub save {𝓁} : (ghosts : _) → save-given {𝓁} ghosts
 save ghosts = record {

@@ -2,11 +2,13 @@
 --
 -- It reads only its input. The only file it opens is a new one, `name.safesave`, which must not exist yet.
 -- It writes to that file only bytes that some earlier read of its input gave. The file `name` itself is
--- never opened, emptied or written: the one call that touches it renames `name.safesave` onto it.
+-- never opened, emptied or written: the one call that touches it renames `name.safesave` onto it, and it
+-- makes that call only after the new file's last calls were a sync that succeeded and a close.
 
 from Prim.Native.Nat use ℕ, ◌<◌
 pub from Rattle.std.specs.System.Files use Kept
 pub from Rattle.std.specs.System.Fs.Clauses use IsPath
+pub from Rattle.std.specs.Lemmas.Fs use IsSame
 from Rattle.std.specs.System.Fs.Clauses use Ghost, IsClose, IsOpenWith, IsRead, IsStart, IsWrite
 from Rattle.std.specs.System.Fs.Control use IsSync
 from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename
@@ -16,6 +18,7 @@ from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Known use Session
 from RattleDescriptions.Io.Sessions use Log, history, no_calls, then_call
 from RattleGenerated.Prelude use None, Option, Some
+from RattleIntegers.Integer use pos
 from RattleLanguage.Options use all
 from native.Bool use ltb
 from native.List use length
@@ -30,6 +33,15 @@ suffix = [ 46, 115, 97, 102, 101, 115, 97, 118, 101 ]
 abbrev pub draft_of : List ℕ → List ℕ
 draft_of name = name ++ suffix
 
+-- The new file's last two calls were a sync that succeeded, and then a close.
+pub record IsFinished (calls : List Exchange) : Type 0 where
+  pub before : List Exchange
+  pub sync : Exchange
+  pub close : Exchange
+  pub are_all : (before ++ [ sync ]) ++ [ close ] ≡ calls
+  pub synced : (descriptor code : ℕ) × IsSync descriptor sync × (sync.result ≡ pos code)
+  pub closed : (descriptor : ℕ) × IsClose descriptor close
+
 pub data IsNext (name : List ℕ) (earlier : Log) (call : Exchange) : (session : ℕ) → Type 0 where
   -- Session 1 is its input.
   starts : IsStart call → IsNext name earlier call 1
@@ -42,8 +54,11 @@ pub data IsNext (name : List ℕ) (earlier : Log) (call : Exchange) : (session :
       → IsNext name earlier call 2
   syncs : (session descriptor : ℕ) → IsSync descriptor call → IsNext name earlier call session
   closes : (session descriptor : ℕ) → IsClose descriptor call → IsNext name earlier call session
-  -- The only call that names `name`.
-  renames : (session : ℕ) → IsRename (draft_of name ++ [ 0 ]) (name ++ [ 0 ]) call → IsNext name earlier call session
+  -- The only call that names `name`, and only once the new file is synced and closed.
+  renames : (session : ℕ)
+      → IsRename (draft_of name ++ [ 0 ]) (name ++ [ 0 ]) call
+      → IsFinished (history 2 earlier)
+      → IsNext name earlier call session
   removes : (session : ℕ) → IsRemoval (draft_of name ++ [ 0 ]) call → IsNext name earlier call session
 
 abbrev pub Saving : List ℕ → Log → Type 0

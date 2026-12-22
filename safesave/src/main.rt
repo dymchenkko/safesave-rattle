@@ -3,7 +3,7 @@
 //!     sort contacts.csv | safesave contacts.csv
 //!
 //! It writes the input to a new file, FILE.safesave, syncs that file to the disk, closes it, and only then
-//! renames it onto FILE. If anything goes wrong, it removes FILE.safesave and leaves FILE as it was.
+//! renames it onto FILE. The rename sits inside the branch where the sync succeeded, and Rattle checks that. If anything goes wrong, it removes FILE.safesave and leaves FILE as it was.
 //!
 //! What Rattle checks is in specs/Lib.antt: which system calls it may make, and in what order.
 
@@ -45,6 +45,7 @@ fn next_path(arguments: &mut Args) -> Option<String>
 fn copy(from: &mut StdinSession, to: &mut File) -> io::Result<bool>
     requires claim { specs.IsClaim StdinSession-ghosts.allows × specs.IsClaim File-ghosts.allows }
     requires ends { specs.AreEnds from.old to.old.session }
+    ensures stays { specs.IsSame to.old.session to.new.session }
 {
     let mut buffer = [0; 4096];
     loop {
@@ -70,19 +71,15 @@ fn save(target: String, draft: String) -> io::Result<bool>
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     let mut to = options.open(&draft)?;
-    let finished = match copy(&mut from, &mut to) {
-        Ok(true) => match Logged::sync_all(&mut to) {
-            Ok(()) => true,
-            Err(_) => false,
-        },
-        _ => false,
-    };
-    let closed = to.close();
-    if finished {
-        if let Ok(_) = closed {
-            if let Ok(()) = File::rename(&draft, &target) {
-                return Ok(true);
+    if let Ok(true) = copy(&mut from, &mut to) {
+        if let Ok(()) = Logged::sync_all(&mut to) {
+            if let Ok(_) = to.close() {
+                if let Ok(()) = File::rename(&draft, &target) {
+                    return Ok(true);
+                }
             }
+            let _removed = File::remove(&draft);
+            return Ok(false);
         }
     }
     let _removed = File::remove(&draft);
