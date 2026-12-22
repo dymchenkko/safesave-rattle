@@ -104,3 +104,21 @@ jobs:
             diff safesave/BUILD.bazel "$version/BUILD.bazel"
             echo "$version: same promise and proof; only src/main.rt differs"
           done
+
+  same-source:
+    name: The prebuilt compiler's source matches Anthropic's
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Compare every official file with the prebuilt copy
+        run: |
+          curl -fsSL --retry 3 -o rattle.tar.zst "$ARCHIVE_URL"
+          echo "$ARCHIVE_SHA256  rattle.tar.zst" | sha256sum --check
+          mkdir copy && tar --zstd -xf rattle.tar.zst -C copy
+          git init -q official && cd official
+          git fetch -q --depth 1 https://github.com/anthropics/rattle "$RATTLE_COMMIT"
+          git reset -q FETCH_HEAD
+          git --work-tree=../copy/rattle diff --name-status > ../differences.txt
+          echo "Official files: $(git ls-files | wc -l)"
+          echo "Changed or missing: $(wc -l < ../differences.txt)"
+          test ! -s ../differences.txt
