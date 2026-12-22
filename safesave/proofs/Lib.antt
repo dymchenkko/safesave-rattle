@@ -229,6 +229,7 @@ save ghosts =
           };
       remove-_removed-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
       returns-in_err-to = λ _. record { plain = tt; io = tt };
+      returns-in-Ok = λ _. record { plain = tt; io = tt };
       returns = λ _. record { plain = tt; io = tt };
     }
 
