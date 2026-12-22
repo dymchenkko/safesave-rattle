@@ -16,7 +16,7 @@ use std::io::{self, StdinSession};
 
 /// A path has no zero byte, and leaves room for ".safesave".
 fn is_path(text: &[u8]) -> bool
-    ensures { result ≡ true → specs.IsPath text.now }
+    ensures { result ≡ true → specs.IsShort text.now }
 {
     let mut rest = text;
     while let [first, others @ ..] = rest {

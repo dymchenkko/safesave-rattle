@@ -17,7 +17,7 @@ is_path = record {
 abbrev pub copy {𝓁} : (generics : _) → copy-given {𝓁, _} generics
 copy _ = record { loop-count = λ now. AreEnds now.from.old now.to.old.session }
 
-abbrev pub save {𝓁} : (ghosts : _) → save-given {𝓁, _} ghosts
+abbrev pub save {𝓁} : (ghosts : _) → save-given {𝓁} ghosts
 save ghosts = record {
   StdinSession-ghosts = record { allows = ghost_for (Saving ghosts.name) };
   File-ghosts = record { allows = ghost_for (Saving ghosts.name) };
