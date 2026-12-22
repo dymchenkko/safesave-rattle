@@ -181,7 +181,7 @@ copy generics = record {
         (still_same known.args.to.old.session known.loop-count.to.session known.borrow-write.new.session
           known.loop-count.invariant.1
           (same_after known.loop-count.to.session write (ap (λ (it : OpenFile). it.session) made.is)));
-  returns-then-written-lt-count-clause-stays = λ known.
+  returns-then-written-count-clause-stays = λ known.
       let (write, _, made, _) = known.write-written.ensures.value in
       subst (λ (file : OpenFile). IsSame known.args.to.old.session file.session) (sym known.end-to)
         (still_same known.args.to.old.session known.loop-count.to.session known.borrow-write.new.session
@@ -303,6 +303,7 @@ save ghosts =
       remove-_removed-2-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
       returns-in_err-to = λ _. record { plain = tt; io = tt };
       returns-in-Ok = λ _. record { plain = tt; io = tt };
+      returns-in-Ok-2 = λ _. record { plain = tt; io = tt };
       returns = λ _. record { plain = tt; io = tt };
     }
 
