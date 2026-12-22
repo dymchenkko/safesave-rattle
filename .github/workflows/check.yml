@@ -69,6 +69,19 @@ jobs:
             test -s /tmp/errors.txt
             ! grep -v -F -- "$BROKEN" /tmp/errors.txt
           fi
+      - name: Use it on real files
+        if: matrix.package == 'safesave'
+        run: |
+          cp bazel-bin/safesave/safesave /tmp/safesave
+          file /tmp/safesave
+          scripts/demo.sh /tmp/safesave | tee /tmp/demo.txt
+          test "${PIPESTATUS[0]}" -eq 0
+          { echo '```'; cat /tmp/demo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: matrix.package == 'safesave'
+        with:
+          name: safesave-linux-x86_64
+          path: /tmp/safesave
       - uses: actions/cache/save@v4
         if: always() && matrix.package == 'safesave'
         with:
