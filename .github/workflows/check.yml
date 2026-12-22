@@ -1,0 +1,66 @@
+name: Ask Rattle
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  RATTLE_COMMIT: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  ARCHIVE_URL: https://github.com/Decryptu/rattle-prebuilt/releases/download/build-3237c1496/rattle-bootstrapped.tar.zst
+  ARCHIVE_SHA256: 90d6f508b55c08c34d7ed2f948891975eb593b5cfc6d047a7a9200d4191fb03c
+
+jobs:
+  prove:
+    name: "${{ matrix.package }}: should be ${{ matrix.expected }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: safesave, expected: proven }
+    steps:
+      - name: Get this project
+        run: |
+          git init -q . && git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/bazel-disk
+          key: bazel-3237c1496-${{ github.run_id }}
+          restore-keys: bazel-3237c1496-
+      - name: Get the compiler and check its fingerprint
+        run: |
+          curl -fsSL --retry 3 -o /tmp/rattle.tar.zst "$ARCHIVE_URL"
+          echo "$ARCHIVE_SHA256  /tmp/rattle.tar.zst" | sha256sum --check
+          mkdir rattle-copy && tar --zstd -xf /tmp/rattle.tar.zst -C rattle-copy
+      - name: Ask Rattle to prove it
+        env:
+          PACKAGE: ${{ matrix.package }}
+          EXPECTED: ${{ matrix.expected }}
+          BROKEN: ${{ matrix.broken }}
+        run: |
+          build="--disk_cache=$HOME/bazel-disk --color=no --curses=no"
+          if bazel build $build "//$PACKAGE:safesave" > /tmp/answer.txt 2>&1; then answer=proven; else answer=rejected; fi
+          cat /tmp/answer.txt
+          if [ "$answer" = proven ]; then echo "## ✅ $PACKAGE: PROVEN"; else echo "## ❌ $PACKAGE: REJECTED"; fi >> "$GITHUB_STEP_SUMMARY"
+          if [ "$answer" = rejected ]; then
+            echo "::group::What Rattle still needs"
+            bazel run $build "//$PACKAGE:safesave.dev" 2>&1 | tail -n 400 || true
+            echo "::endgroup::"
+          fi
+          [ "$answer" = "$EXPECTED" ]
+          if [ "$answer" = rejected ]; then
+            # It has to fail for the promise we broke, and for nothing else.
+            grep -E '^ +goal ' /tmp/answer.txt | sort -u > /tmp/goals.txt
+            echo "What it could not prove: \`$BROKEN\`" >> "$GITHUB_STEP_SUMMARY"
+            test -s /tmp/goals.txt
+            ! grep -v -- "$BROKEN" /tmp/goals.txt
+          fi
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/bazel-disk
+          key: bazel-3237c1496-${{ github.run_id }}-${{ strategy.job-index }}
