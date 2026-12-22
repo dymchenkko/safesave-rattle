@@ -119,7 +119,7 @@ To check the proofs yourself, fork this repository. GitHub runs them on every pu
 ## Files
 
 ```
-safesave/src/main.rt         the program (about 130 lines)
+safesave/src/main.rt         the program (115 lines)
 safesave/specs/Lib.antt      the promise
 safesave/proofs/             the proof that the program keeps it
 broken/*/                    three versions with bugs, which Rattle must refuse
