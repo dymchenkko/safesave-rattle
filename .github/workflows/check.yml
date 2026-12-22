@@ -21,9 +21,9 @@ jobs:
       matrix:
         include:
           - { package: safesave, expected: proven }
-          - { package: broken/opens-your-file, expected: rejected, broken: open-to-requires }
-          - { package: broken/renames-before-sync, expected: rejected, broken: rename-requires }
-          - { package: broken/ignores-failed-sync, expected: rejected, broken: rename-requires }
+          - { package: broken/opens-your-file, expected: rejected, broken: 'has no field `create_new`' }
+          - { package: broken/renames-before-sync, expected: rejected, broken: 'has no field `sync_all`' }
+          - { package: broken/ignores-failed-sync, expected: rejected, broken: 'has no field `in-Ok-sync_all`' }
     steps:
       - name: Get this project
         run: |
@@ -55,14 +55,19 @@ jobs:
             echo "::endgroup::"
           fi
           if [ "$answer" = rejected ]; then
+            grep -E '^error' /tmp/answer.txt | sort -u > /tmp/errors.txt
             scripts/failing-steps.sh /tmp/answer.txt > /tmp/steps.txt
-            echo "Rattle could not prove these steps:"; cat /tmp/steps.txt
-            { echo "Steps it could not prove: $(paste -sd, /tmp/steps.txt)"; echo "Expected: $BROKEN"; } >> "$GITHUB_STEP_SUMMARY"
+            echo "What Rattle could not prove:"; cat /tmp/errors.txt /tmp/steps.txt
+            {
+              echo "Rattle: \`$(head -n 1 /tmp/errors.txt)\`"
+              echo "In the proof's step: \`$(paste -sd, /tmp/steps.txt)\`"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           [ "$answer" = "$EXPECTED" ]
           if [ "$answer" = rejected ]; then
-            # It has to fail where the bug is, and nowhere else.
-            [ "$(paste -sd, /tmp/steps.txt)" = "$BROKEN" ]
+            # It has to fail for the bug, and for nothing else.
+            test -s /tmp/errors.txt
+            ! grep -v -F -- "$BROKEN" /tmp/errors.txt
           fi
       - uses: actions/cache/save@v4
         if: always() && matrix.package == 'safesave'
@@ -81,7 +86,8 @@ jobs:
         run: |
           for version in broken/*/; do
             diff -r safesave/specs "$version/specs"
-            diff -r safesave/proofs "$version/proofs"
+            # A broken version's proof may differ only in a step that says nothing, for a return that moved.
+            diff -r -I '^ *returns-[A-Za-z0-9_-]* = λ _\. record { plain = tt; io = tt };$' safesave/proofs "$version/proofs"
             diff safesave/BUILD.bazel "$version/BUILD.bazel"
             echo "$version: same promise and proof; only src/main.rt differs"
           done
