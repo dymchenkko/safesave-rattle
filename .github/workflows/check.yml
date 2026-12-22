@@ -21,6 +21,9 @@ jobs:
       matrix:
         include:
           - { package: safesave, expected: proven }
+          - { package: broken/opens-your-file, expected: rejected, broken: open-to-requires }
+          - { package: broken/renames-before-sync, expected: rejected, broken: rename-requires }
+          - { package: broken/ignores-failed-sync, expected: rejected, broken: rename-requires }
     steps:
       - name: Get this project
         run: |
@@ -51,16 +54,34 @@ jobs:
             bazel run $build "//$PACKAGE:safesave.dev" 2>&1 | tail -n 400 || true
             echo "::endgroup::"
           fi
+          if [ "$answer" = rejected ]; then
+            scripts/failing-steps.sh /tmp/answer.txt > /tmp/steps.txt
+            echo "Rattle could not prove these steps:"; cat /tmp/steps.txt
+            { echo "Steps it could not prove: $(paste -sd, /tmp/steps.txt)"; echo "Expected: $BROKEN"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
           [ "$answer" = "$EXPECTED" ]
           if [ "$answer" = rejected ]; then
-            # It has to fail for the promise we broke, and for nothing else.
-            grep -E '^ +goal ' /tmp/answer.txt | sort -u > /tmp/goals.txt
-            echo "What it could not prove: \`$BROKEN\`" >> "$GITHUB_STEP_SUMMARY"
-            test -s /tmp/goals.txt
-            ! grep -v -- "$BROKEN" /tmp/goals.txt
+            # It has to fail where the bug is, and nowhere else.
+            [ "$(paste -sd, /tmp/steps.txt)" = "$BROKEN" ]
           fi
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && matrix.package == 'safesave'
         with:
           path: ~/bazel-disk
           key: bazel-3237c1496-${{ github.run_id }}-${{ strategy.job-index }}
+
+  same-promise:
+    name: Every version makes the same promise, with the same proof
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare each broken version's promise and proof with the real one's
+        run: |
+          for version in broken/*/; do
+            diff -r safesave/specs "$version/specs"
+            diff -r safesave/proofs "$version/proofs"
+            diff safesave/BUILD.bazel "$version/BUILD.bazel"
+            echo "$version: same promise and proof; only src/main.rt differs"
+          done

@@ -1,0 +1,89 @@
+-- What safesave promises about every system call it makes, for the file `name` that it saves to.
+--
+-- It reads only its input. The only file it opens is a new one, `name.safesave`, which must not exist yet.
+-- It writes to that file only bytes that some earlier read of its input gave. The file `name` itself is
+-- never opened, emptied or written: the one call that touches it renames `name.safesave` onto it, and it
+-- makes that call only after the new file's last calls were a sync that succeeded and a close.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+pub from Rattle.std.specs.System.Files use Kept
+pub from Rattle.std.specs.System.Fs.Clauses use IsPath
+pub from Rattle.std.specs.Lemmas.Fs use IsSame
+from Rattle.std.specs.System.Fs.Clauses use Ghost, IsClose, IsOpenWith, IsRead, IsStart, IsWrite
+from Rattle.std.specs.System.Fs.Control use IsSync
+from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename
+from Rattle.std.specs.System.Io use bytes_read
+from Rattle.std.specs.Lemmas.Fs use Means
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use Session
+from RattleDescriptions.Io.Sessions use Log, history, no_calls, then_call
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIntegers.Integer use pos
+from RattleLanguage.Options use all
+from native.Bool use ltb
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ".safesave"
+abbrev pub suffix : List ℕ
+suffix = [ 46, 115, 97, 102, 101, 115, 97, 118, 101 ]
+
+abbrev pub draft_of : List ℕ → List ℕ
+draft_of name = name ++ suffix
+
+-- The new file's last two calls were a sync that succeeded, and then a close.
+pub record IsFinished (calls : List Exchange) : Type 0 where
+  pub before : List Exchange
+  pub sync : Exchange
+  pub close : Exchange
+  pub are_all : (before ++ [ sync ]) ++ [ close ] ≡ calls
+  pub synced : (descriptor code : ℕ) × IsSync descriptor sync × (sync.result ≡ pos code)
+  pub closed : (descriptor : ℕ) × IsClose descriptor close
+
+pub data IsNext (name : List ℕ) (earlier : Log) (call : Exchange) : (session : ℕ) → Type 0 where
+  -- Session 1 is its input.
+  starts : IsStart call → IsNext name earlier call 1
+  reads : (size : ℕ) → IsRead 0 size call → IsNext name earlier call 1
+  -- Session 2 is the new file: opened to write, and only if it doesn't exist.
+  creates : IsOpenWith 0x801c1 0x1b6 (draft_of name ++ [ 0 ]) call → IsNext name earlier call 2
+  writes : (descriptor : ℕ) (before later : List Exchange) (read : Exchange)
+      → (before ++ [ read ]) ++ later ≡ history 1 earlier
+      → IsWrite descriptor (bytes_read read) call
+      → IsNext name earlier call 2
+  syncs : (session descriptor : ℕ) → IsSync descriptor call → IsNext name earlier call session
+  closes : (session descriptor : ℕ) → IsClose descriptor call → IsNext name earlier call session
+  -- The only call that names `name`, and only once the new file is synced and closed.
+  renames : (session : ℕ)
+      → IsRename (draft_of name ++ [ 0 ]) (name ++ [ 0 ]) call
+      → IsFinished (history 2 earlier)
+      → IsNext name earlier call session
+  removes : (session : ℕ) → IsRemoval (draft_of name ++ [ 0 ]) call → IsNext name earlier call session
+
+abbrev pub Saving : List ℕ → Log → Type 0
+Saving _ no_calls = Unit {0}
+Saving name (then_call earlier session call) = Saving name earlier × IsNext name earlier call session
+
+-- ---- What its functions know on the way
+
+abbrev pub IsClaim {κ} : Ghost {κ} → Type κ
+IsClaim ghost = (name : List ℕ) × Means ghost (Saving name)
+
+abbrev pub AreEnds : (from to : Session) → Type 0
+AreEnds from to = (from.id ≡ 1) × (to.id ≡ 2) × (to.run ≡ from.run)
+
+-- No zero byte, and room left for the suffix.
+abbrev pub IsShort : (text : List ℕ) → Type 0
+IsShort text = (all (ltb 0) text ≡ true) × length text < 4000
+
+abbrev pub TakesPath : (old : List (List ℕ)) → Option (List ℕ) → (new : List (List ℕ)) → Type 0
+TakesPath old (Some path) new = (old ≡ path ∷ new) × IsShort path
+TakesPath _ None _ = Unit {0}
+
+abbrev pub AreNames : (name target draft : List ℕ) → Type 0
+AreNames name target draft = (target ≡ name) × (draft ≡ draft_of name) × IsPath target × IsPath draft
+
+abbrev pub target_in : (arguments : List (List ℕ)) → List ℕ
+target_in (_ ∷ target ∷ _) = target
+target_in _ = []

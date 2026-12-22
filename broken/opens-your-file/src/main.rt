@@ -1,0 +1,116 @@
+//! `safesave FILE` saves its input to FILE, and never leaves FILE half-written.
+//!
+//!     sort contacts.csv | safesave contacts.csv
+//!
+//! It writes the input to a new file, FILE.safesave, syncs that file to the disk, closes it, and only then
+//! renames it onto FILE. The rename sits inside the branch where the sync succeeded, and Rattle checks that. If anything goes wrong, it removes FILE.safesave and leaves FILE as it was.
+//!
+//! What Rattle checks is in specs/Lib.antt: which system calls it may make, and in what order.
+
+#![targets("x86_64-linux")]
+
+use std::env::{self, Args};
+use std::fs::logged::Logged;
+use std::fs::{File, OpenOptions};
+use std::io::{self, StdinSession};
+
+/// A path has no zero byte, and leaves room for ".safesave".
+fn is_path(text: &[u8]) -> bool
+    ensures { result ≡ true → specs.IsShort text.now }
+{
+    let mut rest = text;
+    while let [first, others @ ..] = rest {
+        if *first == 0 {
+            return false;
+        }
+        rest = others;
+    }
+    text.len() < 4000
+}
+
+fn next_path(arguments: &mut Args) -> Option<String>
+    ensures { specs.TakesPath arguments.old result arguments.new }
+{
+    let bytes = arguments.next_bytes()?;
+    if !is_path(bytes) {
+        return None;
+    }
+    let Ok(path) = String::from_utf8(bytes.to_vec()) else {
+        return None;
+    };
+    Some(path)
+}
+
+/// Copies the input to the file. It gives up after an error or a short write.
+fn copy(from: &mut StdinSession, to: &mut File) -> io::Result<bool>
+    requires claim { specs.IsClaim StdinSession-ghosts.allows × specs.IsClaim File-ghosts.allows }
+    requires ends { specs.AreEnds from.old to.old.session }
+    ensures stays { specs.IsSame to.old.session to.new.session }
+{
+    let mut buffer = [0; 4096];
+    loop {
+        let count = from.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(true);
+        }
+        let written = to.write(buffer.split_at(count).0)?;
+        if written < count {
+            return Ok(false);
+        }
+    }
+}
+
+/// A `File`'s ghost can depend on this function's ghosts, but not on its arguments.
+fn save(target: String, draft: String) -> io::Result<bool>
+    ghost name: { List ℕ }
+    requires { specs.AreNames name target draft }
+    requires io { length io.old ≡ 0 }
+    always io { specs.Kept (specs.Saving name) io.log }
+{
+    let mut from = io::stdin_session();
+    let mut options = OpenOptions::new();
+    // BUG: it writes straight into FILE, as `>` does. FILE is emptied before the input is in.
+    options.write(true).create(true).truncate(true);
+    let mut to = options.open(&target)?;
+    if let Ok(true) = copy(&mut from, &mut to) {
+        if let Ok(()) = Logged::sync_all(&mut to) {
+            if let Ok(_) = to.close() {
+                if let Ok(()) = File::rename(&draft, &target) {
+                    return Ok(true);
+                }
+            }
+            let _removed = File::remove(&draft);
+            return Ok(false);
+        }
+    }
+    let _removed = File::remove(&draft);
+    Ok(false)
+}
+
+/// Its proof picks `name`.
+fn save_to(target: String, draft: String) -> io::Result<bool>
+    requires { specs.AreNames target target draft }
+    requires io { length io.old ≡ 0 }
+    always io { specs.Kept (specs.Saving target) io.log }
+{
+    save(target, draft)
+}
+
+fn main() -> u8
+    always io { specs.Kept (specs.Saving (specs.target_in this-call.inputs.arguments)) io.log }
+{
+    let mut arguments = env::args();
+    let Some(_program) = arguments.next_bytes() else {
+        return 2;
+    };
+    let Some(target) = next_path(&mut arguments) else {
+        return 2;
+    };
+    let mut draft = String::new();
+    draft.push_str(target.as_str());
+    draft.push_str(".safesave");
+    match save_to(target, draft) {
+        Ok(true) => 0,
+        _ => 1,
+    }
+}

@@ -1,0 +1,340 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.safesave.crate.needs as needs
+from Rattle.safesave.specs use
+    AreEnds, IsFinished, IsNext, IsShort, Saving, closes, creates, draft_of, reads, removes, renames, starts,
+    suffix, syncs, target_in, writes
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.System.Fs.Clauses use
+    Ghost, IsOpenWith, IsPath, IsWrite, MayDo, MayStart, OpenFile, next, progress
+from Rattle.std.specs.System.Fs.Control use IsOpenBy, Options, are_valid, no_options
+from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename, done
+from Rattle.std.specs.System.Io use bytes_read, count_of
+from Rattle.std.specs.System.Files use AreFiles
+from Rattle.std.specs.Lemmas.Files use is_whole
+from Rattle.std.specs.Lemmas.Fs use
+    IsSame, Means, did_open, still_same, ghost_for, may_do, may_start, means_it, neither_panics, same_after, was_ok,
+    within_claim
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use HasMade, MayBe, Session, after
+from RattleDescriptions.Io.Sessions use a_start, history
+from RattleLanguage.Options use all
+from RattleGenerated.Prelude use Ok, Result
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use ltb, ltb-eq-true_iff
+from native.List use length, length-append, take
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev errno : ℕ → ℕ
+errno code = code
+
+-- ---- Lemmas about lists
+
+all_both : (test : ℕ → Bool) (front back : List ℕ)
+    → all test front ≡ true
+    → all test back ≡ true
+    → all test (front ++ back) ≡ true
+all_both _ [] _ _ back_ok = back_ok
+all_both test (first ∷ rest) back front_ok back_ok =
+    let first_ok : test first ≡ true = grind only front_ok in
+    let rest_ok : all test rest ≡ true = grind only front_ok in
+    λ i. first_ok i && all_both test rest back rest_ok back_ok i
+
+-- A short path stays a path with the suffix on.
+with_suffix : (name : List ℕ) → IsShort name → IsPath (draft_of name)
+with_suffix name short =
+    (all_both (ltb 0) name suffix short.0 refl, omega only (length-append name suffix, short.1))
+
+-- ---- What the claim allows
+
+mod _ {𝓁} (name : List ℕ) (ghost : Ghost {𝓁}) (means : Means ghost (Saving name)) where
+  expected : {id : ℕ} (session : Session) (Is : Exchange → Type 0)
+      → session.id ≡ id
+      → ((earlier : _) (call : Exchange) → Is call → IsNext name earlier call id)
+      → MayDo ghost session Is
+  expected session Is is each =
+      may_do ghost (Saving name) means session Is
+        λ call it now _ kept _. (kept.1, subst (IsNext name now call) (sym is) (each now call it))
+
+  -- For a call that the claim allows in any session.
+  anywhere : (session : Session) (Is : Exchange → Type 0)
+      → ((earlier : _) (call : Exchange) → Is call → MayBe session.run earlier → AreFiles earlier
+          → IsNext name earlier call session.id)
+      → MayDo ghost session Is
+  anywhere session Is each =
+      may_do ghost (Saving name) means session Is
+        λ call it now is_now kept _. (kept.1, each now call it is_now kept.0)
+
+  may_write : (from to : Session) (descriptor : ℕ) (read : Exchange)
+      → AreEnds from to
+      → HasMade (after from read)
+      → MayDo ghost to (IsWrite descriptor (bytes_read read))
+  may_write from to descriptor read (is_input, is_file, one_run) made =
+      may_do ghost (Saving name) means to _ λ call it now is_now kept _.
+        let (later, is_all) = made now (subst (λ run. MayBe run now) one_run is_now) in
+        (kept.1, subst (IsNext name now call) (sym is_file)
+          (writes descriptor from.calls later read (is_all ∙ λ i. history (is_input i) now) it))
+
+may_begin {𝓁} : (name : List ℕ) → MayStart (ghost_for {𝓁} (Saving name))
+may_begin name =
+    may_start (ghost_for (Saving name)) (Saving name) (means_it (Saving name)) tt
+      λ _ file descriptor _ kept _ is. (kept.1, closes file descriptor (sym is))
+
+abbrev chosen : Options
+chosen = record no_options { write = true; create_new = true }
+
+are_chosen : {first second third last lent lent_again : Options}
+    → first ≡ no_options
+    → (second ≡ record first { write = true }) × (last ≡ lent)
+    → (third ≡ record second { create_new = true }) × (lent ≡ lent_again)
+    → lent_again ≡ third
+    → last ≡ chosen
+are_chosen new one two ends =
+    one.1 ∙ two.1 ∙ ends ∙ two.0
+    ∙ (λ i. record (one.0 i) { create_new = true })
+    ∙ λ i. record (new i) { write = true; create_new = true }
+
+-- ---- The functions
+
+pub is_path {𝓁} : needs.is_path-needs {𝓁}
+is_path = record {
+  loop-rest-init = λ _ holds. holds;
+  returns-then-first-eq0 = λ _ no. cc only no;
+  loop-rest-preserved = λ known others.
+      let first = known.element-rest in
+      let split = first.starts ∙ ap (λ rest. first.value ∷ rest) known.middle-others.ensures.rest in
+      let is_positive = (ltb-eq-true_iff 0 first.value).1 (omega only known.if-first-eq0.is) in
+      known.loop-rest.invariant (ap (all (ltb 0)) split ∙ λ i. is_positive i && others i);
+  returns = λ known is_short. grind;
+}
+
+pub next_path {𝓁} : needs.next_path-needs {𝓁}
+next_path = record {
+  returns-in_err-bytes = λ _. tt;
+  returns-then-not-is_path = λ _. tt;
+  returns-else-from_utf8 = λ _. tt;
+  returns = λ known.
+      let bytes = known.in_ok-bytes.field-0.now in
+      let is_copy : known.in-Ok.field-0 ≡ bytes =
+        (rw known.in-Ok.is at known.from_utf8-path.ensures.value).1
+        ∙ equal_clones bytes known.to_vec.result known.to_vec.ensures.value in
+      rw is_copy (
+        (rw known.in_ok-bytes.is at known.next_bytes-bytes.ensures.value),
+        known.is_path.ensures.value known.if-not-is_path.is);
+}
+
+pub copy {𝓁} : (generics : _) → needs.copy-needs {𝓁} generics
+copy generics = record {
+  loop-count-init = λ known. (known.requires.ends, (refl, refl));
+  read-count-requires-clause-not_empty = λ known. omega only known.ranges-loop-count.buffer-length;
+  read-count-requires-clause-allowed = λ known.
+      let (name, means) = known.requires.claim.0 in
+      expected name generics.StdinSession-ghosts.allows means known.loop-count.from _
+        (known.loop-count.invariant.0).0 λ _ _. reads _;
+  split_at-requires = λ known.
+      let (call, is, _, _, is_result) = known.read-count.ensures.reads in
+      let answer = was_ok errno call.result is_result known.in_ok-count.is in
+      let is_count : count_of call ≡ known.in_ok-count.field-0 =
+        λ i. count_of (record call { result = answer i }) in
+      omega only (is.at_most, is_count, known.read-count.ensures.same_length);
+  write-written-requires = λ known.
+      let (name, means) = known.requires.claim.1 in
+      let (call, is, added, begins, is_result) = known.read-count.ensures.reads in
+      let answer = was_ok errno call.result is_result known.in_ok-count.is in
+      let is_count : count_of call ≡ known.in_ok-count.field-0 =
+        λ i. count_of (record call { result = answer i }) in
+      let is_sent : bytes_read call ≡ known.split_at.result.0.now = cc in
+      record {
+        not_empty = grind only (is.has_bytes, is_count, ap length is_sent, known.if-count-eq0.is);
+        allowed =
+            subst
+              (λ bytes. MayDo generics.File-ghosts.allows known.loop-count.to.session
+                (IsWrite known.loop-count.to.descriptor bytes))
+              is_sent
+              (may_write name generics.File-ghosts.allows means known.loop-count.from
+                known.loop-count.to.session _ call (known.loop-count.invariant.0) added.1);
+      };
+  loop-count-preserved = λ known.
+      let (read, _, added, _, _) = known.read-count.ensures.reads in
+      let (write, _, made, _) = known.write-written.ensures.value in
+      let from = same_after known.loop-count.from read added.0 in
+      let to =
+        same_after known.loop-count.to.session write (ap (λ (it : OpenFile). it.session) made.is) in
+      let ((is_input, is_file, one_run), same) = known.loop-count.invariant in
+      ((from.1 ∙ is_input, to.1 ∙ is_file, to.0 ∙ one_run ∙ sym from.0),
+        still_same known.args.to.old.session known.loop-count.to.session known.borrow-write.new.session
+          same to);
+  returns-in_err-count-clause-stays = λ known.
+      subst (λ (file : OpenFile). IsSame known.args.to.old.session file.session) (sym known.end-to)
+        known.loop-count.invariant.1;
+  returns-then-count-eq0-clause-stays = λ known.
+      subst (λ (file : OpenFile). IsSame known.args.to.old.session file.session) (sym known.end-to)
+        known.loop-count.invariant.1;
+  returns-in_err-written-clause-stays = λ known.
+      let (write, _, made, _) = known.write-written.ensures.value in
+      subst (λ (file : OpenFile). IsSame known.args.to.old.session file.session) (sym known.end-to)
+        (still_same known.args.to.old.session known.loop-count.to.session known.borrow-write.new.session
+          known.loop-count.invariant.1
+          (same_after known.loop-count.to.session write (ap (λ (it : OpenFile). it.session) made.is)));
+  returns-then-written-count-clause-stays = λ known.
+      let (write, _, made, _) = known.write-written.ensures.value in
+      subst (λ (file : OpenFile). IsSame known.args.to.old.session file.session) (sym known.end-to)
+        (still_same known.args.to.old.session known.loop-count.to.session known.borrow-write.new.session
+          known.loop-count.invariant.1
+          (same_after known.loop-count.to.session write (ap (λ (it : OpenFile). it.session) made.is)));
+}
+
+was_done : {result : Result (Unit {0}) ℕ} {value : Unit {0}} (answer : ℤ)
+    → result ≡ done errno answer
+    → result ≡ Ok value
+    → (code : ℕ) × (answer ≡ pos code)
+was_done (pos code) _ _ = (code, refl)
+was_done (negsuc _) is is_ok = absurd (cc only (is, is_ok))
+
+pub save {𝓁} : ⦃hidden : string-String-read-Hidden {𝓁}⦄ (ghosts : _) → needs.save-needs {𝓁} ghosts
+save ghosts =
+    let name = ghosts.name in
+    let Claim = Saving name in
+    record {
+      stdin_session-from-requires = λ known. record {
+        plain = tt;
+        io = (may_begin name,
+            expected name (ghost_for Claim) (means_it Claim)
+              (next (progress known.this-call.ends known.io.old)) _ (ap suc known.requires.io)
+              λ _ _. starts);
+      };
+      stdin_session-from-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
+      open-to-requires = λ known.
+          let own = known.stdin_session-from.io in
+          let is_second : suc (length own) ≡ 2 =
+            omega only (ap length known.stdin_session-from.ensures.io.1,
+              length-append known.io.old [ a_start ], known.requires.io) in
+          let options =
+            are_chosen known.new-options.ensures.value known.write.ensures.value
+              known.create_new.ensures.value known.end-value in
+          let is_draft = known.requires.plain.1 in
+          record {
+            plain = tt;
+            io = (ap are_valid options, known.requires.plain.3, (may_begin name,
+                expected name (ghost_for Claim) (means_it Claim) (next (progress known.this-call.ends own)) _
+                  is_second λ _ call is.
+                    creates (subst (λ path. IsOpenBy chosen (path ++ [ 0 ]) call) is_draft
+                      (subst (λ it. IsOpenBy it (known.args.draft ++ [ 0 ]) call) options is))));
+          };
+      open-to-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
+      copy-requires-clause-claim = λ _. ((name, means_it Claim), (name, means_it Claim));
+      copy-requires-clause-ends = λ known.
+          let own = known.stdin_session-from.io in
+          let (added, is_first) = known.stdin_session-from.ensures.io in
+          let is_second : suc (length own) ≡ 2 =
+            omega only (ap length is_first, length-append known.io.old [ a_start ], known.requires.io) in
+          let from = same_after (next (progress known.this-call.ends known.io.old)) a_start added.0 in
+          let later = progress known.this-call.ends own in
+          let created = known.open-to.ensures.io.0 in
+          let to =
+            same_after (next later) created.0 (did_open errno later _ created known.in_ok-to.is) in
+          (from.1 ∙ ap suc known.requires.io, to.1 ∙ is_second, to.0 ∙ sym from.0);
+      sync_all-requires = λ known.
+          anywhere name (ghost_for Claim) (means_it Claim) _ _ λ _ _ is _ _. syncs _ _ is;
+      rename-requires = λ known.
+          let (is_target, is_draft, target_ok, draft_ok) = known.requires.plain in
+          -- The new file, from its open to its close.
+          let own = known.stdin_session-from.io in
+          let (_, is_first) = known.stdin_session-from.ensures.io in
+          let is_second : suc (length own) ≡ 2 =
+            omega only (ap length is_first, length-append known.io.old [ a_start ], known.requires.io) in
+          let later = progress known.this-call.ends own in
+          let created = known.open-to.ensures.io.0 in
+          let opened = did_open errno later _ created known.in_ok-to.is in
+          let stays = known.copy.ensures.stays in
+          let sync = known.sync_all.ensures.value in
+          let (close, is_close, is_over, _) = known.close.ensures.value in
+          let last = after known.borrow-sync_all.new.session close in
+          let all : after (after _ sync.call) close ≡ last = λ i. after (sync.made.is i).session close in
+          let finished : IsFinished last.calls = record {
+            before = _;
+            sync = sync.call;
+            close = close;
+            are_all = λ i. (all i).calls;
+            synced =
+                let (code, is) = was_done sync.call.result sync.gives known.in-Ok-sync_all.is in
+                (_, code, sync.is, is);
+            closed = (_, is_close);
+          } in
+          let same_run : (next later).run ≡ last.run =
+            (λ i. (opened i).run) ∙ sym stays.0 ∙ (λ i. (all i).run) in
+          let is_two : last.id ≡ 2 =
+            sym (λ i. (all i).id) ∙ stays.1 ∙ sym (λ i. (opened i).id) ∙ is_second in
+          record {
+            plain = tt;
+            io = (draft_ok, target_ok, (may_begin name,
+                anywhere name (ghost_for Claim) (means_it Claim) _ _ λ now call is is_now tidy.
+                  let whole =
+                    is_whole {𝓁} last now is_over.0 is_over.1
+                      (subst (λ run. MayBe run now) same_run is_now) tidy in
+                  renames _
+                    (subst (λ path. IsRename (path ++ [ 0 ]) (name ++ [ 0 ]) call) is_draft
+                      (subst (λ path. IsRename (known.args.draft ++ [ 0 ]) (path ++ [ 0 ]) call) is_target is))
+                    (subst IsFinished (sym whole ∙ ap (λ id. history id now) is_two) finished)));
+          };
+      rename-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
+      remove-_removed-requires = λ known.
+          let is_draft = known.requires.plain.1 in
+          record {
+            plain = tt;
+            io = (known.requires.plain.3, (may_begin name,
+                anywhere name (ghost_for Claim) (means_it Claim) _ _ λ _ call is _ _.
+                  removes _ (subst (λ path. IsRemoval (path ++ [ 0 ]) call) is_draft is)));
+          };
+      remove-_removed-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
+      remove-_removed-2-requires = λ known.
+          let is_draft = known.requires.plain.1 in
+          record {
+            plain = tt;
+            io = (known.requires.plain.3, (may_begin name,
+                anywhere name (ghost_for Claim) (means_it Claim) _ _ λ _ call is _ _.
+                  removes _ (subst (λ path. IsRemoval (path ++ [ 0 ]) call) is_draft is)));
+          };
+      remove-_removed-2-always = λ _. within_claim (ghost_for Claim) Claim (means_it Claim);
+      returns-in_err-to = λ _. record { plain = tt; io = tt };
+      returns-in-Ok = λ _. record { plain = tt; io = tt };
+      returns-in-Ok-2 = λ _. record { plain = tt; io = tt };
+      returns = λ _. record { plain = tt; io = tt };
+    }
+
+pub save_to {𝓁} : needs.save_to-needs {𝓁}
+save_to = record {
+  save-requires = λ known. record { plain = known.requires.plain; io = known.requires.io };
+  save-always = λ _ _ kept. kept;
+  returns = λ _. record { plain = tt; io = tt };
+}
+
+pub main {𝓁} : needs.main-needs {𝓁}
+main = record {
+  returns-else-next_bytes = λ _ _ _. record { plain = tt; io = tt };
+  returns-else-next_path = λ _ _ _. record { plain = tt; io = tt };
+  save_to-requires = λ known.
+      let target = known.in-Some-next_path.field-0 in
+      let short = (rw known.in-Some-next_path.is at known.next_path-target.ensures.value).1 in
+      let is_draft : known.borrow-push_str-2.new ≡ draft_of target = grind in
+      record {
+        plain = (refl, is_draft, (short.0, omega only short.1),
+          subst IsPath (sym is_draft) (with_suffix target short));
+        io = refl;
+      };
+  save_to-always = λ known _ kept.
+      let target = known.in-Some-next_path.field-0 in
+      let program = known.in-Some.field-0.now in
+      let first : known.args-arguments.result ≡ program ∷ known.borrow-next_bytes.new =
+        rw known.in-Some.is at known.next_bytes-_program.ensures.value in
+      let second = (rw known.in-Some-next_path.is at known.next_path-target.ensures.value).0 in
+      let is_named =
+        ap target_in (sym known.args-arguments.ensures.value ∙ first ∙ λ i. program ∷ second i) in
+      rw is_named kept;
+  returns = λ _ _ _. record { plain = tt; io = tt };
+}
